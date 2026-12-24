@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from "react-router";
 import { useMarketplace } from "./context/MarketplaceContext";
 import { api } from "./services/api";
 import ProductCard from "./features/catalog/ProductCard";
+import Icon from "./components/Icon";
+import useLocalStorage from "./hooks/useLocalStorage";
 import { money } from "./utils/formatters";
 import MarketplaceLayout from "./layouts/MarketplaceLayout";
 import PortalAccessPage from "./pages/PortalAccessPage";
@@ -10,16 +12,26 @@ import ToastMessage from "./components/ToastMessage";
 import "./App.css";
 
 const emptyProduct = { name: "", description: "", category: "", price: "", compareAtPrice: "", image: "", stock: "", badge: "" };
+const destinations = [
+  { code: "US", label: "United States", currency: "USD" },
+  { code: "CA", label: "Canada", currency: "CAD" },
+  { code: "GB", label: "United Kingdom", currency: "GBP" },
+  { code: "DE", label: "Germany", currency: "EUR" },
+  { code: "IN", label: "India", currency: "INR" },
+  { code: "AU", label: "Australia", currency: "AUD" },
+];
 
 function App() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const workspace = pathname === "/seller" || pathname === "/admin";
-  const { cart, setCart, token, setToken, user, setUser } = useMarketplace();
+  const { cart, setCart, wishlist, setWishlist, token, setToken, user, setUser } = useMarketplace();
+  const [destination, setDestination] = useLocalStorage("allkart-destination", "US");
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
+  const [selectedStore, setSelectedStore] = useState("");
   const [workspaceTab, setWorkspaceTab] = useState("");
   const [drawer, setDrawer] = useState("");
   const [authMode, setAuthMode] = useState("login");
@@ -61,8 +73,17 @@ function App() {
   const filteredProducts = useMemo(() => products.filter((product) => {
     const matchesCategory = category === "All" || product.category === category;
     const text = `${product.name} ${product.description} ${product.category} ${product.seller?.storeName || ""}`.toLowerCase();
-    return matchesCategory && text.includes(query.trim().toLowerCase());
-  }), [category, products, query]);
+    return matchesCategory && (!selectedStore || product.seller?.storeName === selectedStore) && text.includes(query.trim().toLowerCase());
+  }), [category, products, query, selectedStore]);
+  const wishlistProducts = useMemo(() => products.filter((product) => wishlist.includes(product._id)), [products, wishlist]);
+  const sellerStores = useMemo(() => {
+    const stores = new Map();
+    products.forEach((product) => {
+      const name = product.seller?.storeName;
+      if (name) stores.set(name, (stores.get(name) || 0) + 1);
+    });
+    return Array.from(stores, ([name, count]) => ({ name, count }));
+  }, [products]);
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
   const cartTotal = cart.reduce((total, item) => total + item.product.price * item.quantity, 0);
 
@@ -84,6 +105,20 @@ function App() {
   function updateQuantity(productId, quantity) {
     setCart((current) => quantity < 1 ? current.filter((item) => item.product._id !== productId)
       : current.map((item) => item.product._id === productId ? { ...item, quantity } : item));
+  }
+
+  function toggleWishlist(product) {
+    setWishlist((current) => current.includes(product._id)
+      ? current.filter((id) => id !== product._id)
+      : [...current, product._id]);
+    notify(wishlist.includes(product._id) ? "Removed from your wishlist." : "Saved to your wishlist.");
+  }
+
+  function showStore(storeName) {
+    setSelectedStore(storeName || "");
+    setCategory("All");
+    setQuery("");
+    document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" });
   }
 
   function signOut() {
@@ -143,26 +178,42 @@ function App() {
 
   return (
     <MarketplaceLayout>
-      <div className="announcement">Thoughtful finds from independent sellers <span>✦</span> Every shop has its own story</div>
+      <div className="announcement">
+        <span className="announcement-message">A little something extra: discover good finds from independent shops worldwide</span>
+        <label className="destination-picker"><Icon name="globe" size={14} /><span>Ship to</span>
+          <select aria-label="Ship to country and currency" value={destination} onChange={(event) => setDestination(event.target.value)}>
+            {destinations.map((item) => <option value={item.code} key={item.code}>{item.label} · {item.currency}</option>)}
+          </select>
+        </label>
+        <span className="currency-note">Catalog prices in USD</span>
+      </div>
       <header className="site-header">
         <button className="brand" onClick={() => { navigate("/"); setCategory("All"); window.scrollTo({ top: 0, behavior: "smooth" }); }} aria-label="AllKart home">
-          <span className="brand-mark">a</span><span>allkart<span className="brand-period">.</span></span>
+          <span className="brand-mark">A</span><span>AllKart<span className="brand-period">.</span></span>
         </button>
-        <nav className="main-nav" aria-label="Main navigation">
-          <button onClick={() => { navigate("/"); document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" }); }}>Shop</button>
-          <button onClick={() => { navigate("/"); document.getElementById("categories")?.scrollIntoView({ behavior: "smooth" }); }}>Categories</button>
-          <button onClick={() => { navigate("/"); document.getElementById("about")?.scrollIntoView({ behavior: "smooth" }); }}>Our story</button>
-        </nav>
+        {pathname === "/" && <div className="header-search search-wrap">
+          <Icon name="search" size={19} /><input aria-label="Search products" placeholder="Search products, shops and more..." value={query} onChange={(event) => { setQuery(event.target.value); setSelectedStore(""); }} />
+          {query && <button className="search-clear" onClick={() => setQuery("")} aria-label="Clear search">×</button>}
+        </div>}
         <div className="header-actions">
-          {user ? <button className="account-button" onClick={() => user.role === "customer" ? setDrawer("orders") : navigate(user.role === "admin" ? "/admin" : "/seller")}>
-            <span className="avatar">{user.name?.charAt(0).toUpperCase()}</span><span className="account-name">{user.role === "customer" ? user.name.split(" ")[0] : "My studio"}</span>
-          </button> : <button className="icon-action sign-in" onClick={() => setDrawer("auth")}>Sign in</button>}
-          {user && <button className="icon-action sign-out" onClick={signOut}>Sign out</button>}
-          <button className="bag-button" onClick={() => setDrawer("cart")} aria-label={`Shopping bag, ${cartCount} items`}>
-            <span className="bag-icon">♧</span><span>Bag</span><span className="bag-count">{cartCount}</span>
+          <button className="icon-action" onClick={() => user ? (user.role === "customer" ? setDrawer("orders") : navigate(user.role === "admin" ? "/admin" : "/seller")) : setDrawer("auth")} aria-label={user ? `Account: ${user.name}` : "Sign in"}>
+            <Icon name="user" size={20} /><span className="action-label">{user ? (user.role === "customer" ? user.name.split(" ")[0] : "My studio") : "Sign in"}</span>
+          </button>
+          <button className="icon-action wishlist-action" onClick={() => setDrawer("wishlist")} aria-label={`Wishlist, ${wishlist.length} ${wishlist.length === 1 ? "item" : "items"}`}>
+            <Icon name="heart" size={20} /><span className="action-label">Wishlist</span>{wishlist.length > 0 && <span className="action-count">{wishlist.length}</span>}
+          </button>
+          <button className="icon-action cart-action" onClick={() => setDrawer("cart")} aria-label={`Shopping bag, ${cartCount} ${cartCount === 1 ? "item" : "items"}`}>
+            <Icon name="bag" size={20} /><span className="action-label">Bag</span><span className="action-count">{cartCount}</span>
           </button>
         </div>
       </header>
+      {pathname === "/" && <nav className="main-nav" aria-label="Main navigation">
+        <button onClick={() => { setSelectedStore(""); setCategory("All"); setQuery(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Home</button>
+        <button onClick={() => document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" })}>Products</button>
+        <button onClick={() => document.getElementById("categories")?.scrollIntoView({ behavior: "smooth" })}>Categories</button>
+        <button onClick={() => document.getElementById("seller-stores")?.scrollIntoView({ behavior: "smooth" })}>Seller Stores</button>
+        <button onClick={() => document.getElementById("about")?.scrollIntoView({ behavior: "smooth" })}>About</button>
+      </nav>}
 
       {workspace && user && ((pathname === "/seller" && user.role === "seller") || (pathname === "/admin" && user.role === "admin"))
         && <Workspace user={user} token={token} tab={workspaceTab} setTab={setWorkspaceTab} notify={notify} refreshCatalog={refreshCatalog} />}
@@ -171,42 +222,41 @@ function App() {
 
       {pathname === "/" && <>
         <main>
-          <section className="hero">
+          <section className="hero content-width">
             <div className="hero-copy">
-              <span className="eyebrow"><span className="eyebrow-line" /> A marketplace with a little more meaning</span>
-              <h1>Good things,<br /><em>good people.</em></h1>
-              <p>Discover well-made finds from the independent makers and small businesses worth knowing.</p>
-              <button className="button button-dark hero-cta" onClick={() => document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" })}>Explore the edit <span>↗</span></button>
-              <div className="hero-note"><span>✳</span><span>Discover independent shops and their good work</span></div>
+              <span className="hero-kicker"><span className="hero-kicker-dot" /> THE WORLD, A LITTLE MORE LOCAL</span>
+              <h1>Find your next<br /><em>favorite thing.</em></h1>
+              <p>One-of-a-kind finds, thoughtful everyday essentials and independent shops worth getting to know.</p>
+              <button className="button button-dark hero-cta" onClick={() => document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" })}>Explore the marketplace <Icon name="arrow" size={17} /></button>
+              <div className="hero-proof"><span className="hero-proof-icon">✦</span><span>Shop small. Discover something extraordinary.</span></div>
             </div>
             <div className="hero-art">
-              <div className="hero-image" role="img" aria-label="A curated collection of home and lifestyle goods" />
-              <div className="hero-sticker"><span>THE</span><strong>good<br />finds</strong><span>START HERE ✳</span></div>
-              <div className="hero-caption"><span>INDEPENDENT FINDS</span><span>Goods listed by real sellers</span><span>↗</span></div>
+              <img className="hero-image" src="https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1500&q=88" alt="Curated home and lifestyle objects" />
+              <div className="hero-sticker"><span>GOOD THINGS</span><strong>live<br />here</strong><span>ALLKART FINDS</span></div>
+              <div className="hero-caption"><span>CURATED FOR YOUR EVERYDAY</span><span>{products.length} independent finds to explore</span></div>
             </div>
-            <div className="hero-side-label">INDEPENDENT BY NATURE · GLOBAL BY DESIGN</div>
           </section>
 
-          <section className="trust-strip" aria-label="Marketplace values">
-            <div><span>✳</span><p><strong>Independent by nature</strong><small>Every shop has its own story</small></p></div>
-            <div><span>↗</span><p><strong>Made to be kept</strong><small>Quality over everything</small></p></div>
-            <div><span>♡</span><p><strong>People-first shopping</strong><small>Good for you, good for them</small></p></div>
-            <div><span>◎</span><p><strong>Thoughtfully delivered</strong><small>From their hands to yours</small></p></div>
+          <section className="trust-strip content-width" aria-label="Shopping with AllKart">
+            <div><span><Icon name="truck" size={21} /></span><p><strong>Shipping from real shops</strong><small>Thoughtfully packed by sellers</small></p></div>
+            <div><span><Icon name="shield" size={21} /></span><p><strong>Secure account access</strong><small>Your account stays yours</small></p></div>
+            <div><span><Icon name="headset" size={21} /></span><p><strong>People-first support</strong><small>Here when you need us</small></p></div>
+            <div><span><Icon name="return" size={21} /></span><p><strong>Easy seller contact</strong><small>Returns arranged with each shop</small></p></div>
           </section>
 
           <section className="category-section content-width" id="categories">
-            <div className="section-heading"><div><span className="eyebrow">A GOOD PLACE TO START</span><h2>Find your kind of <em>good.</em></h2></div><button className="text-link" onClick={() => { setCategory("All"); document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" }); }}>All categories <span>↗</span></button></div>
+            <div className="section-heading"><div><span className="eyebrow">A GOOD PLACE TO START</span><h2>Shop by <em>category.</em></h2></div><button className="text-link" onClick={() => { setCategory("All"); setSelectedStore(""); document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" }); }}>View all products <Icon name="arrow" size={16} /></button></div>
             <div className="category-grid">
               {categories.map((item, index) => <button className={`category-tile tile-${index % 5}`} key={item._id || item.name} onClick={() => { setCategory(item.name); document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" }); }}>
-                <span className="category-symbol">{item.icon || "✳"}</span><span>{item.name}</span><span className="category-arrow">↗</span>
+                <span className="category-symbol">{item.icon || "✦"}</span><span>{item.name}</span><span className="category-arrow"><Icon name="arrow" size={17} /></span>
               </button>)}
             </div>
           </section>
 
           <section className="products-section content-width" id="discover">
             <div className="section-heading product-heading">
-              <div><span className="eyebrow">A FEW THINGS WE LOVE</span><h2>Good finds, <em>right now.</em></h2></div>
-              <div className="search-wrap"><span>⌕</span><input aria-label="Search products" placeholder="Search the marketplace..." value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>↵</kbd></div>
+              <div><span className="eyebrow">FRESH FROM OUR SHOPS</span><h2>{selectedStore ? <>{selectedStore}<em> shop.</em></> : <>Trending <em>right now.</em></>}</h2></div>
+              {selectedStore && <button className="text-link" onClick={() => setSelectedStore("")}>Clear store filter <Icon name="arrow" size={16} /></button>}
             </div>
             <div className="filter-row">
               <div className="filter-pills"><button className={category === "All" ? "active" : ""} onClick={() => setCategory("All")}>Everything</button>
@@ -214,25 +264,56 @@ function App() {
               </div><span className="result-count">{filteredProducts.length} finds</span>
             </div>
             {loading ? <div className="empty-state">Finding the good stuff…</div> : filteredProducts.length ? <div className="product-grid">
-              {filteredProducts.map((product) => <ProductCard key={product._id} product={product} onSelect={() => setSelectedProduct(product)} onAdd={() => addToCart(product)} />)}
-            </div> : <div className="empty-state"><span>⌕</span><h3>No finds just yet</h3><p>Try a different search or category.</p><button className="text-link" onClick={() => { setQuery(""); setCategory("All"); }}>Clear filters ↗</button></div>}
-            <button className="button button-outline browse-all" onClick={() => { setQuery(""); setCategory("All"); }}>Browse all finds <span>↗</span></button>
+              {filteredProducts.map((product) => <ProductCard key={product._id} product={product} onSelect={() => setSelectedProduct(product)} onAdd={() => addToCart(product)} onToggleWishlist={() => toggleWishlist(product)} isWishlisted={wishlist.includes(product._id)} onStore={showStore} />)}
+            </div> : <div className="empty-state"><span><Icon name="search" size={30} /></span><h3>No finds just yet</h3><p>Try a different search or category.</p><button className="text-link" onClick={() => { setQuery(""); setCategory("All"); setSelectedStore(""); }}>Clear filters <Icon name="arrow" size={16} /></button></div>}
+            <button className="button button-outline browse-all" onClick={() => { setQuery(""); setCategory("All"); setSelectedStore(""); }}>Browse all finds <Icon name="arrow" size={16} /></button>
+          </section>
+
+          <section className="promo-grid content-width" aria-label="Marketplace collections">
+            <article className="promo-card promo-lavender" style={{ backgroundImage: products[0]?.image ? `linear-gradient(90deg, rgba(38, 22, 75, .88), rgba(38, 22, 75, .12)), url("${products[0].image}")` : undefined }}>
+              <span className="eyebrow">THE INDEPENDENT EDIT</span><h2>Find the<br /><em>unexpected.</em></h2><p>Meet the makers behind the things you love.</p>
+              <button className="button button-light" onClick={() => document.getElementById("seller-stores")?.scrollIntoView({ behavior: "smooth" })}>Meet the shops <Icon name="arrow" size={17} /></button>
+            </article>
+            <article className="promo-card promo-plum" style={{ backgroundImage: products[1]?.image ? `linear-gradient(90deg, rgba(52, 28, 79, .91), rgba(52, 28, 79, .22)), url("${products[1].image}")` : undefined }}>
+              <span className="eyebrow">A LITTLE MORE YOU</span><h2>Everyday,<br /><em>reimagined.</em></h2><p>Good design, thoughtful details, lovely finds.</p>
+              <button className="button button-light" onClick={() => document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" })}>Shop the collection <Icon name="arrow" size={17} /></button>
+            </article>
+          </section>
+
+          <section className="stores-section content-width" id="seller-stores">
+            <div className="section-heading"><div><span className="eyebrow">THE PEOPLE BEHIND THE FINDS</span><h2>Independent shops.<br /><em>One good place.</em></h2></div><span className="stores-count">{sellerStores.length} {sellerStores.length === 1 ? "shop" : "shops"} on AllKart</span></div>
+            {sellerStores.length ? <div className="store-grid">{sellerStores.slice(0, 4).map((store, index) => {
+              const featured = products.find((product) => product.seller?.storeName === store.name);
+              return <button className="store-card" key={store.name} onClick={() => showStore(store.name)}>
+                <span className={`store-image store-image-${index % 4}`}>{featured?.image && <img src={featured.image} alt="" loading="lazy" />}</span>
+                <span className="store-card-info"><strong>{store.name}</strong><small>{store.count} {store.count === 1 ? "find" : "finds"} to discover</small></span><Icon name="arrow" size={18} />
+              </button>;
+            })}</div> : <div className="stores-empty"><p>Our independent shops are getting ready to meet you.</p><button className="text-link" onClick={() => setDrawer("seller")}>Become a seller <Icon name="arrow" size={16} /></button></div>}
           </section>
 
           <section className="seller-callout content-width" id="about">
-            <div className="seller-photo" role="img" aria-label="An independent artisan at work" />
-            <div className="seller-copy"><span className="eyebrow">A MARKETPLACE THAT MAKES ROOM</span><h2>Small shops.<br /><em>Big heart.</em></h2><p>AllKart brings independent sellers and curious shoppers together. Every order supports a real small business, a maker, a family, a dream.</p><button className="button button-dark" onClick={() => setDrawer("seller")}>Meet your next favorite shop <span>↗</span></button></div>
-            <span className="seller-doodle">✳</span>
+            <div className="seller-photo" role="img" aria-label="Independent maker arranging a collection of handmade goods" />
+            <div className="seller-copy"><span className="eyebrow">A MARKETPLACE WITH HEART</span><h2>Good finds.<br /><em>Good people.</em></h2><p>AllKart brings independent sellers and curious shoppers together. Every order supports a real small business, maker, family and dream.</p><button className="button button-dark" onClick={() => setDrawer("seller")}>Open your shop <Icon name="arrow" size={17} /></button></div>
+            <span className="seller-doodle">✦</span>
           </section>
         </main>
-        <footer className="site-footer"><div className="footer-top"><a className="brand footer-brand" href="#top"><span className="brand-mark">a</span><span>allkart<span className="brand-period">.</span></span></a><p>A little more meaning in every find.</p><button className="text-link" onClick={() => setDrawer("seller")}>Open your shop ↗</button></div><div className="footer-bottom"><span>© 2026 AllKart Marketplace</span><span>Independent sellers. A world of good.</span><span>Made for everywhere <b>✳</b></span></div></footer>
+        <footer className="site-footer">
+          <div className="footer-main">
+            <div className="footer-brand-block"><button className="brand footer-brand" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><span className="brand-mark">A</span><span>AllKart<span className="brand-period">.</span></span></button><p>A world of thoughtful finds,<br />from shops with a story.</p><div className="social-links" aria-label="Social media"><a href="https://www.instagram.com/" target="_blank" rel="noreferrer" aria-label="Instagram">ig</a><a href="https://www.facebook.com/" target="_blank" rel="noreferrer" aria-label="Facebook">f</a><a href="https://www.pinterest.com/" target="_blank" rel="noreferrer" aria-label="Pinterest">p</a></div></div>
+            <div className="footer-links"><strong>Explore</strong><button onClick={() => document.getElementById("discover")?.scrollIntoView({ behavior: "smooth" })}>Products</button><button onClick={() => document.getElementById("categories")?.scrollIntoView({ behavior: "smooth" })}>Categories</button><button onClick={() => document.getElementById("seller-stores")?.scrollIntoView({ behavior: "smooth" })}>Seller stores</button></div>
+            <div className="footer-links"><strong>AllKart</strong><button onClick={() => document.getElementById("about")?.scrollIntoView({ behavior: "smooth" })}>Our story</button><button onClick={() => setDrawer("seller")}>Sell on AllKart</button><button onClick={() => setDrawer("auth")}>My account</button></div>
+            <div className="footer-note"><span className="eyebrow">SHOP THOUGHTFULLY</span><p>Independent by nature.<br />Global by design.</p><small>Products are listed and priced in USD.</small></div>
+          </div>
+          <div className="footer-bottom"><span>© {new Date().getFullYear()} AllKart Marketplace</span><span>Made for everywhere <b>✦</b></span></div>
+        </footer>
       </>}
 
       {drawer && <div className="overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setDrawer(""); }}>
         <aside className={`side-panel ${drawer === "auth" || drawer === "seller" ? "auth-panel" : ""}`} aria-label={drawer === "cart" ? "Your shopping bag" : "Account panel"}>
-          <div className="panel-heading"><div><span className="eyebrow">{drawer === "cart" ? "A FEW GOOD THINGS" : drawer === "orders" ? "YOUR ACCOUNT" : "WELCOME TO ALLKART"}</span><h2>{drawer === "cart" ? "Your bag" : drawer === "orders" ? "Your orders" : "Come on in."}</h2></div><button className="close-button" onClick={() => setDrawer("")} aria-label="Close">×</button></div>
+          <div className="panel-heading"><div><span className="eyebrow">{drawer === "cart" ? "A FEW GOOD THINGS" : drawer === "orders" ? "YOUR ACCOUNT" : drawer === "wishlist" ? "SAVED FOR LATER" : "WELCOME TO ALLKART"}</span><h2>{drawer === "cart" ? "Your bag" : drawer === "orders" ? "Your orders" : drawer === "wishlist" ? "Your wishlist" : "Come on in."}</h2></div><button className="close-button" onClick={() => setDrawer("")} aria-label="Close">×</button></div>
           {drawer === "cart" && <CartPanel cart={cart} total={cartTotal} updateQuantity={updateQuantity} onCheckout={() => setDrawer("checkout")} />}
-          {drawer === "checkout" && <CheckoutPanel onSubmit={placeOrder} user={user} onSignIn={() => setDrawer("auth")} />}
+          {drawer === "checkout" && <CheckoutPanel onSubmit={placeOrder} user={user} onSignIn={() => setDrawer("auth")} destination={destinations.find((item) => item.code === destination)} />}
+          {drawer === "wishlist" && <WishlistPanel products={wishlistProducts} onRemove={toggleWishlist} onAdd={(product) => { addToCart(product); setDrawer(""); }} onSelect={setSelectedProduct} />}
           {drawer === "orders" && <CustomerOrders token={token} />}
           {(drawer === "auth" || drawer === "seller") && <AuthPanel mode={drawer === "seller" ? "seller" : authMode} onModeChange={(mode) => {
             if (mode === "seller") setDrawer("seller");
@@ -242,7 +323,7 @@ function App() {
       </div>}
 
       {selectedProduct && <div className="overlay product-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedProduct(null); }}>
-        <div className="product-detail"><button className="close-button detail-close" onClick={() => setSelectedProduct(null)} aria-label="Close">×</button><img src={selectedProduct.image || undefined} alt={selectedProduct.name} /><div className="detail-copy"><span className="eyebrow">{selectedProduct.category}</span><h2>{selectedProduct.name}</h2><div className="rating">★★★★★ <span>{selectedProduct.rating ? `${selectedProduct.rating} · ${selectedProduct.reviewCount || 0} reviews` : "A new find"}</span></div><div className="detail-price">{money(selectedProduct.price)} {selectedProduct.compareAtPrice > selectedProduct.price && <del>{money(selectedProduct.compareAtPrice)}</del>}</div><p>{selectedProduct.description}</p><p className="seller-byline">A good find from <strong>{selectedProduct.seller?.storeName || "an independent seller"}</strong></p><button className="button button-dark full-button" disabled={!selectedProduct.stock} onClick={() => addToCart(selectedProduct)}>{selectedProduct.stock ? "Add to bag" : "Sold out"} <span>↗</span></button><small className="stock-note">{selectedProduct.stock ? `${selectedProduct.stock} available · Fulfilled by the seller` : "Currently unavailable"}</small></div></div>
+        <div className="product-detail"><button className="close-button detail-close" onClick={() => setSelectedProduct(null)} aria-label="Close">×</button><img src={selectedProduct.image || undefined} alt={selectedProduct.name} /><div className="detail-copy"><span className="eyebrow">{selectedProduct.category}</span><h2>{selectedProduct.name}</h2><div className="rating">★★★★★ <span>{selectedProduct.rating ? `${selectedProduct.rating} · ${selectedProduct.reviewCount || 0} reviews` : "A new find"}</span></div><div className="detail-price">{money(selectedProduct.price)} {selectedProduct.compareAtPrice > selectedProduct.price && <del>{money(selectedProduct.compareAtPrice)}</del>}</div><p>{selectedProduct.description}</p><p className="seller-byline">A good find from <strong>{selectedProduct.seller?.storeName || "an independent seller"}</strong></p><button className="button button-dark full-button" disabled={!selectedProduct.stock} onClick={() => addToCart(selectedProduct)}>{selectedProduct.stock ? "Add to bag" : "Sold out"} <Icon name="arrow" size={17} /></button><small className="stock-note">{selectedProduct.stock ? `${selectedProduct.stock} available · Fulfilled by the seller` : "Currently unavailable"}</small></div></div>
       </div>}
       <ToastMessage message={toast} />
     </MarketplaceLayout>
@@ -269,8 +350,17 @@ function CartPanel({ cart, total, updateQuantity, onCheckout }) {
   return <><div className="cart-items">{cart.map(({ product, quantity }) => <div className="cart-item" key={product._id}><img src={product.image || undefined} alt="" /><div className="cart-item-info"><span>{product.category}</span><strong>{product.name}</strong><b>{money(product.price)}</b><div className="quantity-control"><button onClick={() => updateQuantity(product._id, quantity - 1)} aria-label={`Remove one ${product.name}`}>−</button><span>{quantity}</span><button disabled={quantity >= product.stock} onClick={() => updateQuantity(product._id, quantity + 1)} aria-label={`Add one ${product.name}`}>+</button></div></div><button className="remove-item" onClick={() => updateQuantity(product._id, 0)} aria-label={`Remove ${product.name}`}>×</button></div>)}</div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(total)}</strong></div><small>Shipping and any applicable fees are arranged with each seller.</small><button className="button button-dark full-button" onClick={onCheckout}>Continue to checkout <span>↗</span></button><p>Your order request is sent to the seller.</p></div></>;
 }
 
-function CheckoutPanel({ onSubmit, user, onSignIn }) {
-  return <div className="checkout-content"><p>{user ? "Where should your good finds go?" : "Sign in or create an account before placing your order."}</p>{!user ? <button className="button button-dark full-button" onClick={onSignIn}>Sign in to continue ↗</button> : <form className="form-stack" onSubmit={onSubmit}><label>Full name<input name="name" autoComplete="name" defaultValue={user.name} required /></label><label>Street address<input name="line1" autoComplete="street-address" required /></label><div className="form-row"><label>City<input name="city" autoComplete="address-level2" required /></label><label>Postal code<input name="postalCode" autoComplete="postal-code" required /></label></div><label>Country<input name="country" autoComplete="country-name" required /></label><button className="button button-dark full-button" type="submit">Submit order request <span>↗</span></button><small>No online payment is collected. The seller will arrange fulfillment and payment with you.</small></form>}</div>;
+function WishlistPanel({ products, onRemove, onAdd, onSelect }) {
+  if (!products.length) return <div className="empty-bag"><Icon name="heart" size={34} /><h3>Your wishlist is waiting.</h3><p>Save a find you love and it will be right here.</p></div>;
+  return <div className="wishlist-items">{products.map((product) => <article className="wishlist-item" key={product._id}>
+    <button className="wishlist-item-image" onClick={() => onSelect(product)} aria-label={`View ${product.name}`}><img src={product.image} alt="" /></button>
+    <div className="wishlist-item-info"><span>{product.category}</span><strong>{product.name}</strong><b>{money(product.price)}</b><button className="text-link" onClick={() => onAdd(product)} disabled={!product.stock}>{product.stock ? "Add to bag" : "Sold out"}</button></div>
+    <button className="remove-item" onClick={() => onRemove(product)} aria-label={`Remove ${product.name} from wishlist`}>×</button>
+  </article>)}</div>;
+}
+
+function CheckoutPanel({ onSubmit, user, onSignIn, destination }) {
+  return <div className="checkout-content"><p>{user ? "Where should your good finds go?" : "Sign in or create an account before placing your order."}</p>{!user ? <button className="button button-dark full-button" onClick={onSignIn}>Sign in to continue ↗</button> : <form className="form-stack" onSubmit={onSubmit}><label>Full name<input name="name" autoComplete="name" defaultValue={user.name} required /></label><label>Street address<input name="line1" autoComplete="street-address" required /></label><div className="form-row"><label>City<input name="city" autoComplete="address-level2" required /></label><label>Postal code<input name="postalCode" autoComplete="postal-code" required /></label></div><label>Country<input name="country" autoComplete="country-name" defaultValue={destination?.label || ""} required /></label><button className="button button-dark full-button" type="submit">Submit order request <span>↗</span></button><small>No online payment is collected. The seller will arrange fulfillment and payment with you.</small></form>}</div>;
 }
 
 function CustomerOrders({ token }) {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter } from "react-router";
 import { MarketplaceProvider } from "./context/MarketplaceContext";
 import { api } from "./services/api";
@@ -38,6 +38,19 @@ test("shows the shopping bag empty state before adding products", async () => {
   fireEvent.click(screen.getByRole("button", { name: /shopping bag/i }));
 
   expect(screen.getByText(/your bag is taking a breather/i)).toBeInTheDocument();
+});
+
+test("saves a catalog product to the wishlist and adds it to the bag", async () => {
+  render(<BrowserRouter><MarketplaceProvider><App /></MarketplaceProvider></BrowserRouter>);
+  await screen.findByText("Studio headphones");
+
+  fireEvent.click(screen.getByRole("button", { name: "Add to wishlist: Studio headphones" }));
+  fireEvent.click(screen.getByRole("button", { name: "Wishlist, 1 item" }));
+  expect(within(screen.getByRole("complementary", { name: "Account panel" })).getByText("Studio headphones")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Add to bag" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shopping bag, 1 item" }));
+  expect(screen.getByRole("button", { name: /remove one studio headphones/i })).toBeInTheDocument();
 });
 
 test("switches from sign-in to customer registration", async () => {
