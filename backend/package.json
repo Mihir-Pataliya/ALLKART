@@ -2,12 +2,12 @@
   "name": "backend",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "server.js",
   "scripts": {
-  "dev": "tsx watch src/server.ts",
-  "start":  "node server.js",
-  "build": "tsc"
-},
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "test": "node --test"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",
